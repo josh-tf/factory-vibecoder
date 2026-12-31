@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="#f5f6f8">
+  <!-- Factory Vibecoder's symbol in the mod list: a prompt that is also a face, on a deep old monitor. Rendered to icon128.png:
+       magick -background none -density 384 assets/icon128.svg -resize 128x128 PNG32:assets/icon128.png -->
+  <path fill-rule="evenodd" d="M20 10H108Q120 10 120 22V84Q120 96 108 96H20Q8 96 8 84V22Q8 10 20 10ZM26 20Q19 20 19 27V74Q19 81 26 81H102Q109 81 109 74V27Q109 20 102 20Z"/>
+  <path d="M34 32L53 47V52L34 67L28 60L41 49.500L28 39ZM94 32L75 47V52L94 67L100 60L87 49.500L100 39ZM53 62H75V71H53Z"/>
+  <path d="M48 100H80V106H104Q108 106 108 110V119H20V110Q20 106 24 106H48Z"/>
+</svg>

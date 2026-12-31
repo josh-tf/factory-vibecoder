@@ -1,0 +1,204 @@
+{
+ "note": "Unreal's axes, cm: origin at the middle of the foot, front +Y, Z up. Written by scripts/make-models.py.",
+ "assets": {
+  "mesh": "/FactoryVibecoder/Models/SM_VibeTerminal",
+  "light_on": "/FactoryVibecoder/Models/MI_VibeTerminalLightOn",
+  "light_off": "/FactoryVibecoder/Models/MI_VibeTerminalLightOff",
+  "icon_256": "/FactoryVibecoder/Icons/T_VibeTerminal_256",
+  "icon_512": "/FactoryVibecoder/Icons/T_VibeTerminal_512"
+ },
+ "slots": [
+  "factory",
+  "light"
+ ],
+ "lights": {
+  "On": [
+   90,
+   255,
+   140
+  ],
+  "Off": [
+   22,
+   40,
+   30
+  ]
+ },
+ "screen": {
+  "centre": [
+   0,
+   0,
+   114
+  ],
+  "width": 64,
+  "height": 48,
+  "tilt": 10,
+  "normal": [
+   0,
+   0.98481,
+   0.17365
+  ],
+  "rotator": {
+   "pitch": 10,
+   "yaw": 90,
+   "roll": 0
+  },
+  "corner_radius": 5,
+  "safe_margin": 3
+ },
+ "power_connection": [
+  -51,
+  -32,
+  90
+ ],
+ "clearance": {
+  "min": [
+   -60,
+   -60,
+   0
+  ],
+  "max": [
+   60,
+   50,
+   159
+  ]
+ },
+ "models": {
+  "Terminal": {
+   "bounds": [
+    [
+     -60.0,
+     -59.84,
+     0.0
+    ],
+    [
+     60.0,
+     50.0,
+     158.97
+    ]
+   ],
+   "boxes": [
+    [
+     [
+      0,
+      -5,
+      31
+     ],
+     [
+      88,
+      66,
+      62
+     ]
+    ],
+    [
+     [
+      0,
+      2,
+      65
+     ],
+     [
+      120,
+      96,
+      6
+     ]
+    ],
+    [
+     [
+      -12,
+      32,
+      72
+     ],
+     [
+      90,
+      32,
+      9
+     ]
+    ],
+    [
+     [
+      0,
+      -20,
+      112
+     ],
+     [
+      90,
+      58,
+      72
+     ]
+    ]
+   ]
+  }
+ },
+ "phone": {
+  "note": "Unreal's axes, cm: origin at the middle of the body, cameras to +X, screen to -X, +Y the holder's right, Z up. The 1P materials are for the player who holds it.",
+  "assets": {
+   "mesh": "/FactoryVibecoder/Models/SM_VibePhone",
+   "light": "/FactoryVibecoder/Models/MI_VibePhoneLight",
+   "light_1p": "/FactoryVibecoder/Models/MI_VibePhoneLight1P",
+   "screen": "/FactoryVibecoder/Models/MI_VibePhoneScreen",
+   "screen_1p": "/FactoryVibecoder/Models/MI_VibePhoneScreen1P",
+   "icon_256": "/FactoryVibecoder/Icons/T_VibePhone_256",
+   "icon_512": "/FactoryVibecoder/Icons/T_VibePhone_512"
+  },
+  "slots": [
+   "light",
+   "screen"
+  ],
+  "light": [
+   90,
+   255,
+   140
+  ],
+  "screen": {
+   "centre": [
+    -0.87,
+    0,
+    0
+   ],
+   "width": 6.8,
+   "height": 13.6,
+   "normal": [
+    -1,
+    0,
+    0
+   ],
+   "rotator": {
+    "pitch": 0,
+    "yaw": 180,
+    "roll": 0
+   },
+   "corner_radius": 0.6,
+   "safe_margin": 0.3,
+   "pixels": [
+    1024,
+    2048
+   ],
+   "rim_in_front": 0.05
+  },
+  "bounds": [
+   [
+    -1.22,
+    -4.76,
+    -8.84
+   ],
+   [
+    1.36,
+    4.8,
+    8.84
+   ]
+  ],
+  "boxes": [
+   [
+    [
+     0.07,
+     0.02,
+     0.0
+    ],
+    [
+     2.58,
+     9.56,
+     17.68
+    ]
+   ]
+  ]
+ }
+}

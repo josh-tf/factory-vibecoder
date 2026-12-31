@@ -1,0 +1,5 @@
+dist/
+out/
+FactoryVibecoder/Content/
+__pycache__/
+docs/media/raw/
