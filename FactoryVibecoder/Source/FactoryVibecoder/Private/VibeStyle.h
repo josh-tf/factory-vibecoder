@@ -5,6 +5,7 @@
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "CoreMinimal.h"
+#include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Styling/SlateTypes.h"
 #include "VibeAgent.h"
@@ -268,9 +269,32 @@ inline const FButtonStyle &ButtonStyle()
     }();
     return Style;
 }
+/** A button for the keyboard too: the game never draws the focus, and leaves Enter and Space out of its menus. */
+class SVibeButton : public SButton
+{
+  public:
+    virtual FReply OnKeyDown(const FGeometry &Geometry, const FKeyEvent &Key) override
+    {
+        if (Key.GetKey() != EKeys::Enter && Key.GetKey() != EKeys::SpaceBar)
+            return SButton::OnKeyDown(Geometry, Key);
+        return Key.IsRepeat() ? FReply::Handled() : ExecuteOnClick();
+    }
+    virtual int32 OnPaint(const FPaintArgs &Args, const FGeometry &Geometry, const FSlateRect &Culling, FSlateWindowElementList &Out, int32 Layer, const FWidgetStyle &Parent, bool bParentEnabled) const override
+    {
+        Layer = SButton::OnPaint(Args, Geometry, Culling, Out, Layer, Parent, bParentEnabled);
+        // Not after a click.
+        if (HasAnyUserFocus().Get(EFocusCause::Cleared) != EFocusCause::Navigation)
+            return Layer;
+        // White for the dark screen, with black inside it for the beige case.
+        static const FSlateRoundedBoxBrush Inner(FLinearColor::Transparent, 0.f, FLinearColor::Black, 4.f), Ring(FLinearColor::Transparent, 0.f, FLinearColor::White, 2.f);
+        for (const FSlateBrush *Each : {&Inner, &Ring})
+            FSlateDrawElement::MakeBox(Out, ++Layer, Geometry.ToPaintGeometry(), Each, ESlateDrawEffect::None, FLinearColor::Transparent);
+        return Layer;
+    }
+};
 inline TSharedRef<SButton> Action(const TAttribute<FText> &Label, TFunction<void()> Do, const TAttribute<FSlateColor> &Color = FSlateColor(ButtonDark), const FLinearColor &Text = Bright)
 {
-    return SNew(SButton)
+    return SNew(SVibeButton)
         .ButtonStyle(&ButtonStyle())
         .ContentPadding(FMargin(14, 6))
         .ButtonColorAndOpacity(Color)
@@ -296,7 +320,7 @@ inline const FEditableTextBoxStyle &InputStyle()
         auto V = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>(TEXT("NormalEditableTextBox"));
         V.SetTextStyle(Look(VibeText::ELook::Bold)).SetForegroundColor(Bright).SetFocusedForegroundColor(Bright).SetBackgroundColor(FLinearColor::White).SetPadding(FMargin(12, 8));
         V.SetBackgroundImageNormal(FSlateColorBrush(Well)).SetBackgroundImageHovered(FSlateColorBrush(Hex(TEXT("12261A"))));
-        V.SetBackgroundImageFocused(FSlateColorBrush(Hex(TEXT("163020")))).SetBackgroundImageReadOnly(FSlateColorBrush(Well));
+        V.SetBackgroundImageFocused(FSlateRoundedBoxBrush(Hex(TEXT("163020")), 0.f, Green, 2.f)).SetBackgroundImageReadOnly(FSlateColorBrush(Well));
         V.SetScrollBarStyle(BarStyle());
         return V;
     }();

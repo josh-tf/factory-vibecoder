@@ -58,13 +58,20 @@ class FMarkdown : public FBaseTextLayoutMarshaller
     virtual void GetText(FString &Out, const FTextLayout &Layout) override { Layout.GetAsText(Out); }
 };
 
+/** Text to select with the mouse. Tab passes it by, or it would stop at every message. */
+class SVibeText : public SMultiLineEditableText
+{
+  public:
+    virtual bool SupportsKeyboardFocus() const override { return IsHovered(); }
+};
+
 /** To read, select and copy (Ctrl+C). */
 TSharedRef<SMultiLineEditableText> Readable(const FString &Text, const FLinearColor &Color, const TSharedPtr<ITextLayoutMarshaller> &Marshaller = nullptr)
 {
     static const auto Make = [](const FLinearColor &Of) { return FTextBlockStyle(VibeUi::Look(VibeText::ELook::Plain)).SetColorAndOpacity(Of); };
     static const FTextBlockStyle Amber = Make(VibeUi::Amber), Red = Make(VibeUi::Red), Muted = Make(VibeUi::Muted), Green = Make(VibeUi::Green);
     const FTextBlockStyle &Style = Color == VibeUi::Amber ? Amber : Color == VibeUi::Red ? Red : Color == VibeUi::Muted ? Muted : Green;
-    return SNew(SMultiLineEditableText).TextStyle(&Style).Marshaller(Marshaller).Text(FText::FromString(Text)).IsReadOnly(true).AutoWrapText(true).WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping).AllowContextMenu(false);
+    return SNew(SVibeText).TextStyle(&Style).Marshaller(Marshaller).Text(FText::FromString(Text)).IsReadOnly(true).AutoWrapText(true).WrappingPolicy(ETextWrappingPolicy::AllowPerCharacterWrapping).AllowContextMenu(false);
 }
 
 FText Privacy()
@@ -97,6 +104,7 @@ class SVibeWindow : public SCompoundWidget
         })[Action(LOCTEXT("YoloOff", "YOLO: turn off"), [this] {
             if (auto *Of = Agent())
                 Of->SetYolo(false);
+            FocusFirst(); // this button goes away
         }, FSlateColor(ButtonRed))];
         const auto NewChat = SNew(SBox).Visibility_Lambda([this] { return bChat || bList ? EVisibility::Visible : EVisibility::Collapsed; })
             [Action(LOCTEXT("NewChat", "New chat"), [this] {
@@ -114,6 +122,7 @@ class SVibeWindow : public SCompoundWidget
             if (Window.IsValid())
                 Window->Close();
         }, FSlateColor(Knob), On);
+        Shut->SetToolTipText(LOCTEXT("Close", "Close"));
         if (bPhone)
         {
             const auto Top = SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 10, 0)[Mark] + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Title] +
@@ -148,7 +157,9 @@ class SVibeWindow : public SCompoundWidget
         if (Window.IsValid() && (Window->HasKeyboardFocus() || (Frames < 10 && !HasFocusedDescendants())))
             FocusFirst();
         Frames = FMath::Min(Frames + 1, 10);
-        if (bStick) // each frame, as wrapped text gets its height a frame late
+        // Each frame, as wrapped text gets its height a frame late. Not away from a row that Tab went to.
+        const auto Focused = List->HasFocusedDescendants() ? FSlateApplication::Get().GetKeyboardFocusedWidget() : nullptr;
+        if (bStick && !(Focused && Focused->HasAnyUserFocus().Get(EFocusCause::Cleared) == EFocusCause::Navigation))
             Scroll->ScrollToEnd();
     }
 
@@ -405,7 +416,7 @@ class SVibeWindow : public SCompoundWidget
         case EVibeWho::You: Row.Box->SetContent(Marked(TEXT("> "), Amber, Entry.Text)); break;
         case EVibeWho::Notice: Row.Box->SetContent(Marked(Entry.bError ? TEXT("! ") : TEXT("- "), Entry.bError ? Red : Muted, Entry.Text)); break;
         case EVibeWho::Ai:
-            Row.Box->SetContent(SAssignNew(Row.Words, SMultiLineEditableText)
+            Row.Box->SetContent(SAssignNew(Row.Words, VibeWindowParts::SVibeText)
                                     .TextStyle(&Look(VibeText::ELook::Plain))
                                     .Marshaller(MakeShared<FMarkdown>())
                                     .Text(FText::FromString(Entry.Text.TrimEnd()))
@@ -432,11 +443,11 @@ class SVibeWindow : public SCompoundWidget
         const auto Label = TAttribute<FText>::CreateLambda([bOpen, Text] { return FText::FromString(Text + (*bOpen ? TEXT(" [-]") : TEXT(" [+]"))); });
         return SNew(SVerticalBox) +
                SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
-                   [SNew(SButton).ButtonStyle(&ButtonStyle()).ContentPadding(FMargin(0)).ButtonColorAndOpacity(Glass).OnClicked_Lambda([bOpen, Detail, Said = Entry.Detail, Color] {
+                   [SNew(SVibeButton).ButtonStyle(&ButtonStyle()).ContentPadding(FMargin(0)).ButtonColorAndOpacity(Glass).OnClicked_Lambda([bOpen, Detail, Said = Entry.Detail, Color] {
                        *bOpen = !*bOpen;
                        // Made when asked for: a result can be 24 KB, and there can be many.
                        if (*bOpen)
-                           Detail->SetContent(SNew(SScrollBox).ScrollBarStyle(&BarStyle()) + SScrollBox::Slot()[VibeWindowParts::Readable(Said, Color)]);
+                           Detail->SetContent(SNew(SScrollBox).ScrollBarStyle(&BarStyle()).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot()[VibeWindowParts::Readable(Said, Color)]);
                        else
                            Detail->SetContent(SNullWidget::NullWidget);
                        return FReply::Handled();
@@ -453,7 +464,7 @@ class SVibeWindow : public SCompoundWidget
                              SWrapBox::Slot().Padding(0, 10, 10, 0)[Button(FText::Format(LOCTEXT("Always", "F3  Always allow {0}"), FText::FromString(What.Tool)), EVibeAnswer::Always, ButtonDark)] +
                              SWrapBox::Slot().Padding(0, 10, 0, 0)[Button(LOCTEXT("Yolo", "F4  YOLO mode: allow everything"), EVibeAnswer::Yolo, ButtonRed)];
         return Boxed(SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[Words(FText::Format(LOCTEXT("Allow", "ALLOW?  {0}"), FText::FromString(What.Tool)), FSlateColor(Amber))] +
-                         SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)[SNew(SBox).MaxDesiredHeight(230)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()) + SScrollBox::Slot()[Words(FText::FromString(What.Text), FSlateColor(Bright))]]] +
+                         SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)[SNew(SBox).MaxDesiredHeight(230)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot()[Words(FText::FromString(What.Text), FSlateColor(Bright))]]] +
                          SVerticalBox::Slot().AutoHeight()[Buttons] +
                          SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)[Words(LOCTEXT("AllowHint", "Always and YOLO mode last until you close the game."), FSlateColor(Muted), 11)],
                      Amber);
@@ -560,7 +571,7 @@ class SVibeWindow : public SCompoundWidget
 
         return SNew(SVerticalBox) +
                SVerticalBox::Slot().FillHeight(1).Padding(Side(), 4, 8, 12)
-                   [SAssignNew(Scroll, SScrollBox).ScrollBarStyle(&BarStyle()).OnUserScrolled(this, &SVibeWindow::OnScrolled) + SScrollBox::Slot().Padding(0, 0, Side() - 8, 0)[MakeWelcome()] +
+                   [SAssignNew(Scroll, SScrollBox).ScrollBarStyle(&BarStyle()).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll).OnUserScrolled(this, &SVibeWindow::OnScrolled) + SScrollBox::Slot().Padding(0, 0, Side() - 8, 0)[MakeWelcome()] +
                     SScrollBox::Slot().Padding(0, 0, Side() - 8, 0)[SAssignNew(List, SVerticalBox)]] +
                SVerticalBox::Slot().AutoHeight()[Told] + SVerticalBox::Slot().AutoHeight()[Capped] + SVerticalBox::Slot().AutoHeight()[SAssignNew(Question, SBox)] +
                SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(2)[Panel(SNullWidget::NullWidget, FSlateColor(Edge))]] +
@@ -594,7 +605,7 @@ class SVibeWindow : public SCompoundWidget
             const FText About = FText::Format(LOCTEXT("ChatAbout", "{0}  {1}"), bThis ? LOCTEXT("ChatThis", "this chat") : VibeText::Ago(FDateTime::UtcNow() - Each.When), FText::FromString(Each.Place));
             const auto Place = Words(About, FSlateColor(Muted), 11, false);
             Place->SetOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-            const auto Row = SNew(SButton)
+            const auto Row = SNew(SVibeButton)
                                  .ButtonStyle(&ButtonStyle())
                                  .ContentPadding(FMargin(14, 8))
                                  .ButtonColorAndOpacity(Hex(TEXT("15251A")))
@@ -613,7 +624,7 @@ class SVibeWindow : public SCompoundWidget
                                                   : LOCTEXT("ChatsHint", "Click one to go on with it. The AI then gets a short version of it with your next message.");
         });
         Page->SetContent(SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight().Padding(Side() + 4, 16, Side() + 4, 14)[Words(Hint, TAttribute<FSlateColor>::CreateLambda([this] { return FSlateColor(State() != EVibeState::Idle ? Amber : Green); }))] +
-                         SVerticalBox::Slot().FillHeight(1).Padding(Side() + 4, 0, 10, 12)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()) + SScrollBox::Slot().Padding(0, 0, Side() - 6, 0)[Lines]]);
+                         SVerticalBox::Slot().FillHeight(1).Padding(Side() + 4, 0, 10, 12)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot().Padding(0, 0, Side() - 6, 0)[Lines]]);
         FocusFirst();
     }
 
@@ -807,7 +818,7 @@ class SVibeWindow : public SCompoundWidget
                 Of->SetYolo(false);
         })];
 
-        return SNew(SVerticalBox) + SVerticalBox::Slot().FillHeight(1).Padding(Side() + 4, 16, 10, 0)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()) + SScrollBox::Slot().Padding(0, 0, Side() - 6, 12)[Lines]] +
+        return SNew(SVerticalBox) + SVerticalBox::Slot().FillHeight(1).Padding(Side() + 4, 16, 10, 0)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot().Padding(0, 0, Side() - 6, 12)[Lines]] +
                SVerticalBox::Slot().AutoHeight().Padding(Side() + 4, 12, Side() + 4, 18)
                    [SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Action(LOCTEXT("Save", "Save and vibe"), [this] { SaveSettings(); }, FSlateColor(ButtonGreen))] +
                     SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(16, 0, 0, 0)
@@ -1026,6 +1037,7 @@ TSharedRef<SWidget> UVibeWindow::RebuildWidget()
 void UVibeWindow::NativeConstruct()
 {
     Super::NativeConstruct();
+    SetAllNavigationRules(EUINavigationRule::Wrap, NAME_None); // Tab stays in the window
     SetKeyboardFocus(); // SVibeWindow::Tick passes it on to the input
     if (auto *Agent = UVibeAgent::Get(this); Agent && !Changed.IsValid())
         Changed = Agent->OnChanged.AddWeakLambda(this, [this] {
@@ -1080,6 +1092,8 @@ FReply UVibeWindow::NativeOnPreviewKeyDown(const FGeometry &Geometry, const FKey
         return Close();
     if (Content && !bClosing && Content->TakeKey(Key))
         return FReply::Handled();
+    if (Key.GetKey() == EKeys::Tab) // the game leaves it out of its menus
+        return FReply::Handled().SetNavigation(Key.IsShiftDown() ? EUINavigation::Previous : EUINavigation::Next, ENavigationGenesis::Keyboard);
     return Super::NativeOnPreviewKeyDown(Geometry, Key);
 }
 
@@ -1087,8 +1101,8 @@ FReply UVibeWindow::NativeOnKeyDown(const FGeometry &Geometry, const FKeyEvent &
 {
     if (Key.GetKey() == EKeys::Escape)
         return Close();
-    // Tab goes on to the next field or button. Nothing else that is left over may reach the game behind the window.
-    return Key.GetKey() == EKeys::Tab ? Super::NativeOnKeyDown(Geometry, Key) : FReply::Handled();
+    // Nothing that is left over may reach the game behind the window.
+    return FReply::Handled();
 }
 
 void UVibeWindow::OnEscapePressed_Implementation() { Close(); }
