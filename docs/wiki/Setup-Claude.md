@@ -19,4 +19,4 @@
 
 - The mod stops and asks at $1 a session, by its own estimate. Change that in Settings.
 - Set a spending limit at platform.claude.com too: that one holds whatever this mod does.
-- Start a new chat for a new subject. Every question sends the whole chat again.
+- Press **New chat** for a new subject. Each question also sends the chat so far, shortened when it gets long.

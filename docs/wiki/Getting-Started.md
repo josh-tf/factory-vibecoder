@@ -21,6 +21,12 @@ Playing on a server? See [Multiplayer and dedicated servers](Multiplayer-and-Ded
 
 ![The Vibe Terminal and Vibe Phone](https://raw.githubusercontent.com/josh-tf/factory-vibecoder/main/docs/media/lineup.png)
 
+## Your chats
+
+**Chats**, at the top of the window, lists your last 20, on the terminal and the phone alike. Click one to go on with it. The AI then gets a short version of it, so remind it of what matters. They are kept [on your computer only](Permissions-Cost-and-Privacy#privacy).
+
+![The list of chats](https://raw.githubusercontent.com/josh-tf/factory-vibecoder/main/docs/media/chats.png)
+
 ## Keys
 
 | Key | Does |

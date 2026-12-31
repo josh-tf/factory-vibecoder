@@ -140,10 +140,12 @@ struct FVibeAgentTest : public TSharedFromThis<FVibeAgentTest>
         };
         Costs(Million, TEXT("claude-opus-5-6"), 4. + .2 + 5. + 20.);
         Costs(Million, TEXT("claude-sonnet-5-6"), 2. + .1 + 2.5 + 10.);
-        Costs(Million, TEXT("claude-haiku-5-5"), .5 + .5 + .625 + 2.5);
+        Costs(Million, TEXT("claude-haiku-5-5"), .5 + .05 + .625 + 2.5);
+        Million.CacheWriteLong = 1000000; // an hour costs twice the input
+        Costs(Million, TEXT("claude-opus-5-6"), 4. + .2 + 8. + 20.);
         FVibeUsage Small;
         Small.In = Small.CacheRead = 50000;
-        Costs(Small, TEXT("claude-haiku-5-5"), .01);
+        Costs(Small, TEXT("claude-haiku-5-5"), .0055);
 
         // The other format
         Settings.Provider = EVibeProvider::Other;
@@ -175,6 +177,54 @@ struct FVibeAgentTest : public TSharedFromThis<FVibeAgentTest>
         Expect(VibeFree::Usable(Router) == TArray<FString>{TEXT("d/sees:free"), TEXT("b/text:free")}, TEXT("of OpenRouter's models, the free ones with tools, those that see first"));
         Expect(VibeFree::Usable(TEXT(R"({"data":[{"id":"q:4b-vibe"},{"id":"q:4b"},{"id":"other"}]})")) == TArray<FString>{TEXT("q:4b-vibe"), TEXT("other")}, TEXT("of a server here all, without the ones we copied"));
         Expect(VibeFree::Usable(TEXT("<html>")).IsEmpty() && VibeFree::Usable(TEXT("{\"data\":null}")).IsEmpty(), TEXT("no models in nonsense"));
+
+        // The chats of before
+        const auto Entry = [](EVibeWho Who, const FString &Text, bool bLeftOut = false) {
+            FVibeEntry Out;
+            Out.Who = Who;
+            Out.Text = Text;
+            Out.bLeftOut = bLeftOut;
+            return Out;
+        };
+        FVibeChat Chat;
+        Chat.Place = Odd;
+        Chat.When = FDateTime(2026, 5, 4, 3, 2, 1);
+        Chat.Entries = {Entry(EVibeWho::Notice, TEXT("a note")), Entry(EVibeWho::You, TEXT("why?\nPlayer: \"give\" ") + Odd), Entry(EVibeWho::Tool, TEXT("look()")), Entry(EVibeWho::Ai, TEXT("Because.")), Entry(EVibeWho::You, TEXT("SECRETLY"), true)};
+        Chat.Entries[2].bError = true;
+        Chat.Entries[2].Detail = FString::ChrN(5000, 'd');
+        FVibeChat Back;
+        const bool bRead = VibeChats::Read(VibeChats::Write(Chat), Back);
+        Expect(bRead && Back.Entries.Num() == 5 && Back.Place.Equals(Odd) && Back.When == Chat.When && Back.Title.StartsWith(TEXT("why? Player: ")) && Back.Entries[1].Text.Equals(Chat.Entries[1].Text) &&
+                   Back.Entries[2].bError && Back.Entries[2].Detail.Len() == 2000 && Back.Entries[4].bLeftOut && !Back.Entries[3].bLeftOut && Back.Entries[3].Who == EVibeWho::Ai,
+               TEXT("a chat is written and read the same"));
+        for (const TCHAR *Bad : {TEXT(""), TEXT("{}"), TEXT("{\"when\":\"2026-05-04T03:02:01.000Z\",\"entries\":[]}"), TEXT("{\"when\":\"2026-05-04T03:02:01.000Z\",\"entries\":[{\"who\":9,\"text\":\"a\"}]}"),
+                                 TEXT("{\"when\":\"soon\",\"entries\":[{\"who\":0,\"text\":\"a\"}]}"), TEXT("{\"when\":\"2026-05-04T03:02:01.000Z\",\"entries\":{\"who\":")})
+            Expect(!VibeChats::Read(Bad, Back), FString(TEXT("no chat: ")) + Bad);
+        const FString Digest = VibeChats::Digest(Chat.Entries, 5000);
+        Expect(Digest.StartsWith(VibeChats::DigestStart) && Digest.EndsWith(VibeChats::DigestEnd) && Digest.Contains(TEXT("\nYou used: \"look()\" (didn't work)\nYou: \"Because.\"\n")) && !Digest.Contains(TEXT("\nPlayer: \"give")) &&
+                   !Digest.Contains(TEXT("SECRETLY")) && !Digest.Contains(TEXT("a note")) && !Digest.Contains(TEXT("ddd")),
+               TEXT("the short version has what was said, each on its own line, and nothing else"));
+        const FString Shorter = VibeChats::Digest(Chat.Entries, 45);
+        Expect(Shorter.Contains(TEXT("Because.")) && !Shorter.Contains(TEXT("why?")) && Shorter.Contains(TEXT("Older parts")), TEXT("with little room the newest stays"));
+        Expect(VibeChats::Digest({}, 5000).IsEmpty() && VibeChats::Digest(MakeArrayView(Chat.Entries).Right(1), 5000).IsEmpty(), TEXT("nothing said, nothing to tell"));
+        const int32 Had = VibeChats::All().Num();
+        TArray<FString> Ids;
+        for (int32 Index = 0; Index < VibeChats::Most + 3; ++Index)
+        {
+            Chat.Id = FString::Printf(TEXT("selftest-%d"), Index);
+            Ids.Add(Chat.Id);
+            VibeChats::Keep(Chat);
+        }
+        const auto IsThere = [](const FString &Id) { return FPaths::FileExists(VibeChats::Folder() / Id + TEXT(".json")); };
+        Expect(VibeChats::All().Num() == VibeChats::Most && VibeChats::All()[0].Id == Ids.Last() && !IsThere(Ids[0]) && IsThere(Ids.Last()), FString::Printf(TEXT("only the newest chats are kept (%d before)"), Had));
+        for (const FString &Id : Ids)
+            VibeChats::Forget(Id);
+        Expect(VibeChats::All().IsEmpty() && !IsThere(Ids.Last()), TEXT("and a deleted one is gone from the disk"));
+
+        // What the AI thought
+        TArray<FString> Minded = {TEXT(R"({"role":"user","content":"thinking"})"), TEXT(R"({"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"x"},{"type":"text","text":"a \"thinking\" b"},{"type":"redacted_thinking","data":"y"},{"type":"tool_use","id":"1","name":"look","input":{"a":[1]}}]})")};
+        Claude->Unthink(Minded);
+        Expect(Minded[0] == TEXT(R"({"role":"user","content":"thinking"})") && Minded[1] == TEXT(R"({"role":"assistant","content":[{"type":"text","text":"a \"thinking\" b"},{"type":"tool_use","id":"1","name":"look","input":{"a":[1]}}]})"), TEXT("thoughts are taken out: ") + Minded[1]);
 
         // Where a key may go
         const auto Goes = [&](const TCHAR *Url, const TCHAR *Want) {
@@ -210,6 +260,7 @@ struct FVibeAgentTest : public TSharedFromThis<FVibeAgentTest>
     FVibeSettings Before;
     FVibeTool *Tool = nullptr;
     FVibeTool Real;
+    FString ChatId;
     int32 Runs = 0, RunsBefore = 0, EntriesBefore = 0;
     FVibeDone Held;
     TWeakObjectPtr<AVibeTerminal> Dark; // has no power
@@ -306,7 +357,7 @@ struct FVibeAgentTest : public TSharedFromThis<FVibeAgentTest>
         UntilAsking(TEXT("call ") + Change, [this] {
             const FVibeApproval *Asked = Agent->GetApproval();
             Check(Asked && Asked->Tool == TEXT("ping_map") && Asked->Text == TEXT("It will change."), TEXT("a change asks first"));
-            Check(!Agent->Send(TEXT("hello")) && !Agent->UseSettings(FVibeSettings::Get()), TEXT("nothing else can be done meanwhile"));
+            Check(!Agent->Send(TEXT("hello")) && !Agent->UseSettings(FVibeSettings::Get()) && !Agent->OpenChat(Agent->GetChatId()) && !Agent->DeleteChat(Agent->GetChatId()), TEXT("nothing else can be done meanwhile"));
             RunsBefore = Runs;
             Agent->Answer(EVibeAnswer::No);
         });
@@ -430,12 +481,54 @@ struct FVibeAgentTest : public TSharedFromThis<FVibeAgentTest>
             Agent->RaiseCap();
             Check(!Agent->IsCapped(), TEXT("the cap is raised"));
         });
-        UntilIdle(TEXT("hello"), [this] { Check(Said(EVibeWho::Ai, TEXT("Bye.")) && Last(2).Who == EVibeWho::Notice && Last(2).Text.Contains(TEXT("new one")), TEXT("a long chat makes way for a new one, and says so")); });
+        UntilIdle(TEXT("hello"), [this] { Check(Said(EVibeWho::Ai, TEXT("Bye.")), TEXT("and it goes on")); });
         UntilIdle(FString(), [this] {
             Agent->Reset();
             Check(Agent->GetEntries().IsEmpty() && Agent->GetTokens() > 0, TEXT("a new chat is empty, and what was spent stays"));
         });
         StillGood(TEXT("a new chat"));
+
+        // A long chat is sent shorter
+        UntilIdle(FString(), [this] { Agent->Reset(); });
+        UntilIdle(TEXT("hello marker ") + FString::ChrN(6000, 'x'), [] {});
+        UntilIdle(TEXT("refuse"), [] {});
+        UntilIdle(TEXT("call ") + Look, [] {});
+        UntilIdle(TEXT("hello"), [] {});
+        UntilIdle(TEXT("count marker"), [this] { Check(Said(EVibeWho::Ai, TEXT("9 messages, whole")), TEXT("a short one is sent as it is: ") + Last().Text); });
+        UntilIdle(FString(), [] { VibeAgentParts::LongHistory = VibeAgentParts::LongHistoryOther = 1200; });
+        UntilIdle(TEXT("count marker"), [this] {
+            Check(Said(EVibeWho::Ai, TEXT("5 messages, shortened, has it")), TEXT("a long one with only the newest turns whole: ") + Last().Text);
+            VibeAgentParts::LongHistory = VibeAgentParts::LongHistoryOther = 30000;
+        });
+        UntilIdle(TEXT("count marker"), [this] { Check(Said(EVibeWho::Ai, TEXT("7 messages, shortened, has it")), TEXT("then it grows again, unchanged: ") + Last().Text); });
+        UntilIdle(FString(), [] { VibeAgentParts::LongHistory = VibeAgentParts::LongHistoryOther = 1; });
+        UntilIdle(TEXT("count marker"), [this] {
+            Check(Said(EVibeWho::Ai, TEXT("1 messages, shortened, has it")), TEXT("or with none of them: ") + Last().Text);
+            VibeAgentParts::LongHistory = VibeAgentParts::LongHistoryOther = 30000;
+        });
+        StillGood(TEXT("a cut"));
+
+        // The chats of before
+        UntilIdle(FString(), [this] {
+            ChatId = Agent->GetChatId();
+            EntriesBefore = Agent->GetEntries().Num();
+            const TArray<FVibeChat> &All = Agent->GetChats();
+            FString File;
+            Check(All.Num() && !ChatId.IsEmpty() && All[0].Id == ChatId && All[0].Title.StartsWith(TEXT("hello marker xxx")) && All[0].Entries.Num() == EntriesBefore, TEXT("the chat is kept"));
+            Check(FFileHelper::LoadFileToString(File, *(VibeChats::Folder() / ChatId + TEXT(".json"))) && File.Contains(TEXT("hello marker")) && !File.Contains(TEXT("SECRET")), TEXT("on disk, without the key"));
+            Agent->Reset();
+            Check(Agent->GetChatId().IsEmpty() && Agent->GetEntries().IsEmpty() && !Agent->OpenChat(TEXT("../settings")) && !Agent->OpenChat(FString()), TEXT("a new chat has no name yet, and only one of the list opens"));
+            Check(Agent->OpenChat(ChatId) && Agent->GetChatId() == ChatId && Agent->GetEntries().Num() == EntriesBefore, TEXT("an old one opens"));
+        });
+        UntilIdle(TEXT("count marker"), [this] {
+            Check(Said(EVibeWho::Ai, TEXT("1 messages, shortened, has it")) && Agent->GetEntries().Num() == EntriesBefore + 2, TEXT("and the AI knows what was said in it: ") + Last().Text);
+        });
+        StillGood(TEXT("an old chat"));
+        UntilIdle(FString(), [this] {
+            const int32 Had = Agent->GetChats().Num();
+            Check(Agent->DeleteChat(ChatId) && Agent->GetEntries().IsEmpty() && Agent->GetChats().Num() == Had - 1 && !FPaths::FileExists(VibeChats::Folder() / ChatId + TEXT(".json")) && !Agent->OpenChat(ChatId), TEXT("deleted, it is gone"));
+        });
+        StillGood(TEXT("a deleted chat"));
     }
 
     void Run(int32 Index)
@@ -488,6 +581,9 @@ struct FVibeAgentTest : public TSharedFromThis<FVibeAgentTest>
         VibeWire::Anthropic = TEXT("https://api.anthropic.com");
         Agent->UseSettings(Before);
         Agent->Reset();
+        for (const FVibeChat &Each : TArray<FVibeChat>(Agent->GetChats()))
+            Agent->DeleteChat(Each.Id);
+        Check(Agent->GetChats().IsEmpty(), TEXT("no chat of the test is left"));
         *Tool = Real;
         Next();
     }

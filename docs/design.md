@@ -38,7 +38,7 @@ Repo `factory-vibecoder/`, plugin `FactoryVibecoder`, laid out as `hypermonitors
 | Part | Files | Job |
 | --- | --- | --- |
 | Base | `Public/*.h`, `Private/FactoryVibecoder.cpp`, `Private/VibeTerminal.cpp`, Build.cs, uplugin, `scripts/` | Module, building, unlock, settings, remote call object, the contracts |
-| Agent | `Private/VibeAgent.cpp`, `Private/VibeProvider*.cpp/.h`, `scripts/mock-llm.py` | Requests, streaming, history, tool loop, cost, cap, key |
+| Agent | `Private/VibeAgent.cpp`, `Private/VibeChats.cpp/.h`, `Private/VibeProvider*.cpp/.h`, `scripts/mock-llm.py` | Requests, streaming, history, kept chats, tool loop, cost, cap, key |
 | Tools | `Private/VibeTools*.cpp/.h` | Eyes and hands |
 | Build | `Private/VibeBuild*.cpp/.h` | Vibe building |
 | Window | `Private/VibeWidget*.cpp/.h`, `Private/VibeScreen.cpp`, `Private/VibeStyle.h` | Window and CRT |
@@ -61,8 +61,15 @@ Repo `factory-vibecoder/`, plugin `FactoryVibecoder`, laid out as `hypermonitors
   `temperature` or forced `tool_choice`: these models reject some of those. `eager_input_streaming: true` on each tool.
 - **History is append-only and kept as raw JSON text per message**, never parsed and written again: these models reject a conversation
   whose earlier bytes changed. Thinking blocks and signatures go back untouched. System prompt and tool list are fixed for a conversation.
-  Changing model, or passing 150k tokens, starts a new chat and says so.
-- Top-level `cache_control: {"type":"ephemeral"}`.
+  Changing model starts a new chat and says so.
+- **A long history is cut** when the player sends the next message, never during a turn: above about 30k tokens (15k for other AIs, less for our Ollama copies) only the last two turns stay
+  as they were, or fewer if those are long too. What came before goes in front of the first of them as a digest: who said what, each message cut at 1000 letters, tools by name, no results or
+  pictures. It is made in code, so it costs no request. The AI sees another conversation from there on, so all thinking blocks go (`Unthink`): they are only valid after exactly what came before them.
+  A bit at a time would be worse: each cut makes the prompt cache useless for everything behind it.
+- `cache_control`: top-level for the chat (5 minutes), and on the system prompt for an hour, which also covers the tools before it. Those are the biggest part of a short chat and the same in every one.
+- Not used: message threads (beta). They save upload, not tokens, and keep the chat on Anthropic's servers.
+- **Kept chats:** the last 20, one JSON file each in `Saved/FactoryVibecoder/chats`, written at the end of each turn from what the window shows. Opened again, one starts an empty history with its digest
+  in front of the next message, and a line saying so if it was in another save. Entries the AI never got, declined, or that were another AI's (`bLeftOut`) stay out of a digest.
 - Tools run only when `stop_reason` is `tool_use` and after `message_stop`, with input that parses and fits the schema; else an error result.
   Without a final count (stopped, or dropped) output is estimated: letters / 4, and 100 tokens for each second of thinking, which is billed but not shown.
   All results of a turn go back in one message. Every tool call gets a result, also when denied or stopped. At most 25 rounds per message.
@@ -70,8 +77,8 @@ Repo `factory-vibecoder/`, plugin `FactoryVibecoder`, laid out as `hypermonitors
   `retry-after`, and never after part of a reply was shown.
 - Opus and Sonnet send `fallbacks: "default"` with `anthropic-beta: server-side-fallback-2026-07-01`; Haiku has none. After a fallback in the middle of
   a reply, thinking and tool_use blocks before the last `fallback` block are left out of history; the rest stays in place.
-- Prices per million tokens in / out: Opus 4 / 20, Sonnet 2 / 10, Haiku 0.10 / 0.50 (0.50 / 2.50 for prompts over 100k). Cache reads 0.20 on Opus and 0.10 on Sonnet;
-  cache writes 1.25 x input. For Haiku, count cache reads as full input. Label the cost an estimate.
+- Prices per million tokens in / out: Opus 4 / 20, Sonnet 2 / 10, Haiku 0.10 / 0.50 (0.50 / 2.50 for prompts over 100k). Cache reads 0.20 on Opus, 0.10 on Sonnet and
+  a tenth of the input on Haiku; cache writes 1.25 x input, 2 x for the hour. Label the cost an estimate.
 - **Cap:** $1 a session by default, checked before every request.
 - **Other AIs:** a second provider speaks the OpenAI-compatible chat format with streaming and tools: base URL, model and its own key. Its
   cost is unknown, so its cap is in tokens (500k a session).
@@ -80,7 +87,7 @@ Repo `factory-vibecoder/`, plugin `FactoryVibecoder`, laid out as `hypermonitors
 ## Free AIs
 No model is bundled: a useful one is 3 to 7 GB, and a mod that starts programs looks like malware. `Private/VibeFree.cpp` makes two ways easy; both use the second provider.
 - **Ollama**, at `http://127.0.0.1:11434`. It gives a model 4096 tokens on most computers, our prompt and tools take 7000, and its OpenAI address can't ask for more. So the mod makes a copy
-  of the chosen model with 24576 (`/api/create`, name ending in `-vibe`; it shares the original's files). A chat there starts anew at two thirds of that. Settings can have Ollama download `qwen3.5:4b`.
+  of the chosen model with 24576 (`/api/create`, name ending in `-vibe`; it shares the original's files). A chat there is shortened to stay within two thirds of that. Settings can have Ollama download `qwen3.5:4b`.
 - **OpenRouter**: from its public list, only models that are free and take tools, those that see pictures first.
 - OpenCode Zen is out: its free models are for OpenCode only.
 - `scripts/try-ai.py` tries a real AI on our prompt and tools, with a made-up world. Not part of the self-test.
@@ -89,6 +96,7 @@ No model is bundled: a useful one is 3 to 7 GB, and a mod that starts programs l
 - Kept in a plain text file under the game's Saved folder, one entry per provider. The window says it is plain text.
 - Never in a save, a log, an error message, the transcript, a replicated property or an RPC. Shown as dots once entered.
 - Each key goes only to its own provider's address. `https` only, except `http` to localhost. Redirects must not carry a key elsewhere.
+- Kept chats are plain text too, on the player's computer only. The window says so.
 - What is sent to the AI: the chat, tool results, and a screenshot when `look` runs. The window says so once. The key is free text: strip whitespace and reject line breaks. A Claude key has to be scoped to one workspace, as we send no `anthropic-workspace-id`.
 
 ## Tools

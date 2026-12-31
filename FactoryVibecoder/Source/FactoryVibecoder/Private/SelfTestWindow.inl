@@ -75,6 +75,10 @@ void SelfTestWindow(const TSharedRef<FVibeSelfTest> &Test, TFunction<void()> Nex
         Jokes.Add(VibeText::Joke(At));
     Test->Check(Jokes.Num() >= 25 && Jokes.Num() == int32(UE_ARRAY_COUNT(VibeText::Jokes)), FString::Printf(TEXT("%d jokes, and each has its turn"), Jokes.Num()));
 
+    Test->Check(VibeText::Ago(FTimespan::FromMinutes(-5.)).ToString() == TEXT("just now") && VibeText::Ago(FTimespan::FromMinutes(90.)).ToString() == TEXT("90 minutes ago") &&
+                    VibeText::Ago(FTimespan::FromHours(47.)).ToString() == TEXT("47 hours ago") && VibeText::Ago(FTimespan::FromHours(49.)).ToString() == TEXT("2 days ago"),
+                TEXT("says how long ago a chat was"));
+
     // The limit as typed
     double Amount = 0.;
     Test->Check(VibeText::Number(TEXT(" 1,50 "), false, .01, 1000., Amount) && Amount == 1.5 && VibeText::Number(TEXT("500,000"), true, 1000., 1e9, Amount) && Amount == 500000., TEXT("reads a limit"));

@@ -150,6 +150,19 @@ inline TArray<FString> Wrap(const FString &Source, int32 Width, int32 Indent)
     return Out;
 }
 
+/** How long ago, roughly. */
+inline FText Ago(const FTimespan &Since)
+{
+    const int32 Minutes = FMath::Max(0, int32(Since.GetTotalMinutes()));
+    if (Minutes < 2)
+        return NSLOCTEXT("FactoryVibecoder", "AgoNow", "just now");
+    if (Minutes < 120)
+        return FText::Format(NSLOCTEXT("FactoryVibecoder", "AgoMinutes", "{0} minutes ago"), Minutes);
+    if (Minutes < 48 * 60)
+        return FText::Format(NSLOCTEXT("FactoryVibecoder", "AgoHours", "{0} hours ago"), Minutes / 60);
+    return FText::Format(NSLOCTEXT("FactoryVibecoder", "AgoDays", "{0} days ago"), Minutes / (24 * 60));
+}
+
 /** A typed amount. Whole: "500,000" or "500 000"; else "1.50" or "1,50". False when it can't be read or is out of range. */
 inline bool Number(const FString &Typed, bool bWhole, double Least, double Most, double &Out)
 {

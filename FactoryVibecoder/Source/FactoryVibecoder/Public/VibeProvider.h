@@ -19,6 +19,7 @@ struct FVibeUsage
     int64 In = 0; // without what the cache read and wrote
     int64 CacheRead = 0;
     int64 CacheWrite = 0;
+    int64 CacheWriteLong = 0; // of CacheWrite, what is kept for an hour, which costs more
     int64 Out = 0;
     int64 Total() const { return In + CacheRead + CacheWrite + Out; }
 };
@@ -57,7 +58,8 @@ class IVibeProvider
     static TUniquePtr<IVibeProvider> Make(const FVibeSettings &Settings);
 
     // History is a list of messages, each the raw JSON it was first written or received as. No message in it ever changes, but for Blind. It grows at the
-    // end, and the agent takes its last turn off again when that was refused or never reached the AI.
+    // end, and the agent takes its last turn off again when that was refused or never reached the AI. When it is long the agent cuts off its start, which
+    // makes it another conversation to the AI: Unthink, then.
     virtual FString UserMessage(const FString &Text) const = 0;
     /** Results[i] answers Calls[i], pictures included; all of a turn in one go. */
     virtual void AddResults(TArray<FString> &History, const TArray<FVibeToolCall> &Calls, const TArray<FVibeToolResult> &Results) const = 0;
@@ -67,6 +69,8 @@ class IVibeProvider
     virtual void Begin(TFunction<void(const FString &)> OnText) = 0;
     /** This AI turns out to take no pictures: those in History become a line of text, and later ones are left out. False if there were none. */
     virtual bool Blind(TArray<FString> &History) { return false; }
+    /** Takes out what the AI thought, which is only any good (and with Claude only accepted) after exactly what came before it. */
+    virtual void Unthink(TArray<FString> &History) const {}
     /** The next bytes of the body, split anywhere, also inside a character. */
     virtual void Feed(TConstArrayView<uint8> Bytes) = 0;
     /** The body has ended, or was cut off. */

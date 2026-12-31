@@ -12,7 +12,9 @@
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
+#include "FGGameState.h"
 #include "VibeBuild.h"
+#include "VibeChats.h"
 #include "VibeFree.h"
 #include "FactoryVibecoder.h"
 #include "VibeProviderParts.h"
@@ -24,7 +26,14 @@ namespace VibeAgentParts
 constexpr int32 MaxRounds = 25;
 constexpr int32 MaxRetries = 2;
 constexpr float MaxWait = 60.f;           // seconds; asked to wait longer, we say so instead
-constexpr int64 LongChat = 150000;        // tokens
+// Every request has the whole history in it, so it is cut short when it is longer than this, in tokens. Not each time: the AI's server reads what it
+// has seen before for a tenth of the price or less, and a cut makes the rest new to it.
+#if FACTORYVIBECODER_SELFTEST
+int64 LongHistory = 30000, LongHistoryOther = 15000;
+#else
+constexpr int64 LongHistory = 30000, LongHistoryOther = 15000;
+#endif
+constexpr int32 WholeTurns = 2;           // the newest, that stay as they were
 constexpr int32 KeptBytes = 16 * 1024;    // of a reply, to read an error from
 #if FACTORYVIBECODER_SELFTEST
 constexpr int64 MaxBytes = 1024 * 1024;
@@ -172,11 +181,17 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
     // The chat, as the AI knows it
     TUniquePtr<IVibeProvider> Provider;
     TArray<FString> History;
-    int32 TurnStart = 0;      // where in it the player's last message is
+    struct FTurn
+    {
+        int32 History = 0, Entry = 0; // where the player's message is
+        FString Text;                 // and the message
+        int64 Pictures = 0, PictureLetters = 0;
+    };
+    TArray<FTurn> Turns; // those in History, all of it
+    FString ChatId, Place;
     TWeakObjectPtr<const AVibeTerminal> Terminal; // it was typed at
     bool bAtTerminal = false;
-    int64 ChatTokens = 0;     // how long it was at the last request
-    int64 Pictures = 0, PictureLetters = 0; // in it
+    int64 Fixed = 0; // tokens of the last request that were not the chat: the tools and the instructions
 
     // The request
     TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> Http;
@@ -225,14 +240,89 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
         if (!Why.IsEmpty())
             Notice(Why, bError);
         Set(EVibeState::Idle);
+        Keep();
+    }
+
+    /** On disk. */
+    void Keep()
+    {
+        const FString Title = VibeChats::TitleOf(Entries);
+        if (!Title.IsEmpty() && !ChatId.IsEmpty())
+            VibeChats::Keep({ChatId, Title, Place, FDateTime::UtcNow(), Entries});
     }
 
     void Forget()
     {
         History.Reset();
-        TurnStart = 0;
-        ChatTokens = Pictures = PictureLetters = 0;
+        Turns.Reset();
         Provider = IVibeProvider::Make(FVibeSettings::Get());
+    }
+
+    void LeaveOut(int32 From)
+    {
+        for (int32 Index = From; Index < Entries.Num(); ++Index)
+            Entries[Index].bLeftOut = true;
+    }
+
+    /** The last turn never happened, for the AI. */
+    void DropTurn()
+    {
+        if (Turns.IsEmpty())
+            return;
+        const FTurn Last = Turns.Pop();
+        History.SetNum(Last.History);
+        LeaveOut(Last.Entry);
+    }
+
+    /** About, of the history from this turn on. A picture costs by its size on the screen, not by its letters. */
+    int64 TokensFrom(int32 Turn) const
+    {
+        int64 Letters = 0, Seen = 0;
+        for (int32 Index = Turns.IsValidIndex(Turn) ? Turns[Turn].History : History.Num(); Index < History.Num(); ++Index)
+            Letters += History[Index].Len();
+        for (int32 Index = Turn; Index < Turns.Num(); ++Index)
+        {
+            Letters -= Turns[Index].PictureLetters;
+            Seen += Turns[Index].Pictures;
+        }
+        return FMath::Max<int64>(0, Letters) / 4 + Seen * 1600;
+    }
+
+    /** A model that we gave its room ourselves has little of it, and the answer has to fit in too. */
+    static bool IsOurs()
+    {
+        const FVibeSettings &Settings = FVibeSettings::Get();
+        return Settings.Provider == EVibeProvider::Other && Settings.OtherUrl == VibeFree::OllamaUrl;
+    }
+    FString Digest(int32 Before) const { return VibeChats::Digest(MakeArrayView(Entries.GetData(), Before), IsOurs() ? 4000 : 12000); }
+
+    /** Between two turns: when the history is long, only the newest turns stay as they were, and what was said before them goes in short. */
+    void Shorten()
+    {
+        using namespace VibeAgentParts;
+        const int64 Long = IsOurs() ? FMath::Max<int64>(3000, VibeFree::Context * 2 / 3 - Fixed) : FVibeSettings::Get().Provider == EVibeProvider::Other ? LongHistoryOther : LongHistory;
+        const int64 Was = TokensFrom(0);
+        if (Was <= Long)
+            return;
+        int32 First = FMath::Max(0, Turns.Num() - WholeTurns);
+        while (First < Turns.Num() && TokensFrom(First) > Long / 2) // or it would be long again right away
+            ++First;
+        if (First == Turns.Num())
+        {
+            History.Reset(); // Send puts the short version in front of the new message
+            Turns.Reset();
+        }
+        else
+        {
+            const int32 Cut = Turns[First].History;
+            History.RemoveAt(0, Cut);
+            Turns.RemoveAt(0, First);
+            for (FTurn &Each : Turns)
+                Each.History -= Cut;
+            History[0] = Provider->UserMessage(Digest(Turns[0].Entry) + Turns[0].Text);
+            Provider->Unthink(History);
+        }
+        UE_LOG(LogFactoryVibecoder, Log, TEXT("The chat is sent shorter from here: about %lld tokens were %lld"), TokensFrom(0), Was);
     }
 
     bool IsCapped() const
@@ -272,8 +362,11 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
         Set(EVibeState::Waiting);
         Provider->Begin([this](const FString &Words) { Hear(Words); }); // it is ours, and only calls this from Feed
         const FVibeRequest Request = Provider->Request(History, System(), VibeTools::All());
-        // A picture costs by its size on the screen, not by its letters.
-        Asked = FMath::Max<int64>(0, Request.Body.Len() - PictureLetters) / 4 + Pictures * 1600;
+        int64 Letters = Request.Body.Len();
+        for (const FString &Each : History)
+            Letters -= Each.Len();
+        Fixed = Letters / 4;
+        Asked = Fixed + TokensFrom(0);
         FString Error;
         if (!VibeKeys::Origin(Request.Url, SentTo, Error))
             return Finish(Error);
@@ -369,7 +462,6 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
         FVibeUsage &Usage = Reply.Usage;
         if (Usage.In + Usage.CacheRead + Usage.CacheWrite == 0)
             Usage.In = Asked; // no count came: about four letters to a token
-        ChatTokens = Usage.Total();
         const TOptional<double> Cost = Provider->Cost(Usage, Reply.Model);
         Usd += Cost.Get(0.);
         Tokens[Cost.IsSet() ? 0 : 1] += Usage.Total();
@@ -385,7 +477,7 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
             if (AiEntry != INDEX_NONE)
                 Entries.RemoveAt(AiEntry);
             AiEntry = INDEX_NONE;
-            History.SetNum(TurnStart);
+            DropTurn();
             Reply.Calls.Reset();
         }
         else if (!Reply.Message.IsEmpty())
@@ -432,7 +524,8 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
             const bool bMaybeThat = Was->Code == 400 || Was->Code == 404 || Was->Code == 415 || Was->Code == 422 || Was->Code == 500;
             if (bMaybeThat && AiEntry == INDEX_NONE && Provider->Blind(History))
             {
-                Pictures = PictureLetters = 0;
+                for (FTurn &Each : Turns)
+                    Each.Pictures = Each.PictureLetters = 0;
                 Notice(TEXT("This AI doesn't seem to take pictures, so it goes by what its other tools tell it."), false);
                 RetryAt = FPlatformTime::Seconds();
                 return;
@@ -462,7 +555,7 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
     {
         // Or a message it can't take would be sent, and refused, each time from now on. After a tool has run it stays: the AI has to know.
         if (Rounds <= 1)
-            History.SetNum(TurnStart);
+            DropTurn();
         Finish(Why);
     }
 
@@ -545,10 +638,10 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
         if (Calls.Num())
             Provider->AddResults(History, Calls, Results);
         for (const FVibeToolResult &Result : Results)
-            if (Result.Jpeg.Num())
+            if (Result.Jpeg.Num() && Turns.Num())
             {
-                ++Pictures;
-                PictureLetters += (Result.Jpeg.Num() + 2) / 3 * 4;
+                ++Turns.Last().Pictures;
+                Turns.Last().PictureLetters += (Result.Jpeg.Num() + 2) / 3 * 4;
             }
         Calls.Reset();
         Results.Reset();
@@ -580,18 +673,24 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
             SayCapped();
             return false;
         }
-        // A model that we gave its room ourselves has less of it, and the answer has to fit in too.
-        const bool bOurs = Settings.Provider == EVibeProvider::Other && Settings.OtherUrl == VibeFree::OllamaUrl;
-        if (ChatTokens >= (bOurs ? VibeFree::Context * 2 / 3 : VibeAgentParts::LongChat))
-        {
-            Forget();
-            Notice(TEXT("That chat had grown long, so this is a new one. The AI no longer knows what was said above."), false);
-        }
+        Shorten();
+        if (ChatId.IsEmpty())
+            ChatId = FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S-")) + FGuid::NewGuid().ToString(EGuidFormats::Digits).Left(8);
+        const auto *Game = World.IsValid() ? World->GetGameState<AFGGameState>() : nullptr;
+        const FString Here = Game ? Game->GetSessionName() : FString();
+        // Nothing of the chat is there yet, but something was said: it was opened again, or shortened to nothing.
+        FString Earlier = History.IsEmpty() ? Digest(Entries.Num()) : FString();
+        if (!Earlier.IsEmpty() && !Place.Equals(Here))
+            Earlier = TEXT("[From the game: the factory of that earlier talk was in another save, not this one.]\n") + Earlier;
+        Place = Here;
         FVibeEntry &Entry = Entries.AddDefaulted_GetRef();
         Entry.Who = EVibeWho::You;
         Entry.Text = Text.TrimStartAndEnd();
-        TurnStart = History.Num();
-        History.Add(Provider->UserMessage(Entry.Text));
+        FTurn &Turn = Turns.AddDefaulted_GetRef();
+        Turn.History = History.Num();
+        Turn.Entry = Entries.Num() - 1;
+        Turn.Text = Entry.Text;
+        History.Add(Provider->UserMessage(Earlier + Entry.Text));
         Rounds = 0;
         Blueprint.Reset();
         Terminal = From;
@@ -640,9 +739,37 @@ struct FVibeAgentState : public TSharedFromThis<FVibeAgentState>
     {
         Stop();
         Entries.Reset();
+        ChatId.Reset();
+        Place.Reset();
         AiEntry = ToolEntry = INDEX_NONE;
         Forget();
         bDirty = true;
+    }
+
+    bool Open(const FString &Id)
+    {
+        const FVibeChat *Found = VibeChats::All().FindByPredicate([&Id](const FVibeChat &Each) { return Each.Id.Equals(Id); });
+        if (Now != EVibeState::Idle || !Found)
+            return false;
+        if (Id.Equals(ChatId))
+            return true; // the AI still knows all of it
+        const FVibeChat Chat = *Found;
+        Reset();
+        ChatId = Chat.Id;
+        Place = Chat.Place;
+        Entries = Chat.Entries;
+        return true;
+    }
+
+    bool Delete(const FString &Id)
+    {
+        if (Now != EVibeState::Idle)
+            return false;
+        VibeChats::Forget(FString(Id)); // a copy: Id may be the list's own
+        if (Id.Equals(ChatId))
+            Reset();
+        bDirty = true;
+        return true;
     }
 
     // --- Each frame ---
@@ -703,6 +830,8 @@ void UVibeAgent::Deinitialize()
     {
         FTSTicker::RemoveTicker(State->Ticker);
         State->Hang();
+        if (State->Now != EVibeState::Idle)
+            State->Keep(); // the rest is on disk already
         VibeBuild::HideGhosts();
         State.Reset();
     }
@@ -720,6 +849,10 @@ bool UVibeAgent::Send(const FString &Text, const AVibeTerminal *From) { return S
 void UVibeAgent::Stop() { State->Stop(); }
 void UVibeAgent::Reset() { State->Reset(); }
 void UVibeAgent::Answer(EVibeAnswer Given) { State->Answer(Given); }
+const TArray<FVibeChat> &UVibeAgent::GetChats() const { return VibeChats::All(); }
+const FString &UVibeAgent::GetChatId() const { return State->ChatId; }
+bool UVibeAgent::OpenChat(const FString &Id) { return State->Open(Id); }
+bool UVibeAgent::DeleteChat(const FString &Id) { return State->Delete(Id); }
 
 FString UVibeAgent::TakeBlueprint()
 {
@@ -747,8 +880,9 @@ bool UVibeAgent::UseSettings(const FVibeSettings &New)
     const FVibeSettings &Used = FVibeSettings::Get();
     if (Used.Provider != Old.Provider || Used.Model != Old.Model || Used.OtherUrl != Old.OtherUrl || Used.OtherModel != Old.OtherModel)
     {
-        const bool bHadChat = State->History.Num() > 0;
+        const bool bHadChat = State->Entries.ContainsByPredicate([](const FVibeEntry &Each) { return Each.Who == EVibeWho::You && !Each.bLeftOut; });
         State->Forget();
+        State->LeaveOut(0); // what one AI was told is not for the next
         if (bHadChat)
             State->Notice(TEXT("Another AI, so this is a new chat. It doesn't know what was said above."), false);
     }

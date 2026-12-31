@@ -22,6 +22,7 @@ The first word of the player's last message picks what happens:
   redirect [CODE]    307, or CODE, to another host name of this machine
   big                a reply that cost a lot
   blind NAME JSON    uses a tool, then refuses its picture with a 400 (OpenAI's format only)
+  count WORD         says how many messages came, whether the start of the chat was shortened, and whether the short version has that word
   seen               says how many redirected requests came, and how many had a key
 Anything else is hello.
 
@@ -31,6 +32,7 @@ import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SIGNATURE = r'Eq\/8B+signed\u00e9\u003d=='  # escaped in a way that no JSON writer would choose, to see that it comes back as it went
+EARLIER, NOW = '[From the game, not typed by the player: what was said earlier', '[The player now says:]\n'  # VibeChats.h
 WORDS = ['Caf\u00e9 ', '\u2603 snow, ', '\U0001F600 and "quotes" \\ done.\n', 'Bye.']
 LOCK = threading.Lock()
 TRIES, REDIRECTED = {}, {'all': 0, 'key': 0}
@@ -59,13 +61,15 @@ def check(kind, headers, raw, body):
         need(set(body) <= {'model', 'max_tokens', 'stream', 'output_config', 'cache_control', 'fallbacks', 'system', 'tools', 'messages'}, 'an extra field')
         need(body['output_config'] == {'effort': 'medium'} and body['cache_control'] == {'type': 'ephemeral'} and body['max_tokens'] > 0, 'a setting')
         need(all(set(t) == {'name', 'description', 'input_schema', 'eager_input_streaming'} and t['input_schema']['type'] == 'object' for t in tools), 'tools')
-        need(body['system'].strip(), 'system')
+        need(len(body['system']) == 1 and body['system'][0].pop('text').strip() and body['system'][0] == {'type': 'text', 'cache_control': {'type': 'ephemeral', 'ttl': '1h'}}, 'system')
     else:
         need(body['model'] and body['stream_options'] == {'include_usage': True}, 'a setting')
         need(all(t['type'] == 'function' and t['function']['parameters']['type'] == 'object' for t in tools), 'tools')
         need(messages[0]['role'] == 'system' and messages.pop(0)['content'].strip(), 'system')
     need(messages and messages[0]['role'] == 'user', 'the first message')
     need(all(m['content'] not in ('refuse', 'refuse late') for m in messages[:-1]), 'a refused message is still there')
+
+    need('Player: "refuse' not in messages[0]['content'], 'a refused message is in the short version')
 
     # Each call has its result right behind it.
     for at, message in enumerate(messages):
@@ -84,7 +88,10 @@ def check(kind, headers, raw, body):
         need(calls == answers, 'tool calls %s have the results %s' % (calls, answers))
 
     chat = CHATS.get(kind)
-    if len(messages) > 1 and chat:
+    if EARLIER in messages[0]['content'] and not (chat and chat['first'] == messages[0]):  # another conversation from here on
+        need(b'"signature"' not in raw[raw.rindex(b'"messages":'):] if kind == 'anthropic' else True, 'thoughts from before the chat was shortened')
+        need(len(messages) > 1 or NOW in messages[0]['content'], 'no new message')
+    elif len(messages) > 1 and chat:
         need(raw.startswith(chat['start']), 'what was said before has changed')
         rest = json.loads(b'[' + raw[len(chat['start']):].lstrip(b',').rstrip()[:-2] + b']')
         if chat['reply']:
@@ -97,7 +104,7 @@ def typed(messages):
     since = 0
     for message in reversed(messages):
         if message['role'] == 'user' and isinstance(message['content'], str):
-            return message['content'], since
+            return message['content'].split(NOW)[-1], since
         since += message['role'] == 'assistant'
     raise Problem('no message from the player')
 
@@ -210,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         start = raw.rstrip()[:-2]  # without the end of the list and of the object
 
         def answer(parts, stop='end_turn', **more):
-            self.reply(kind, parts, stop, start=start, **more)
+            self.reply(kind, parts, stop, start=start, first=messages[0], **more)
 
         if what == 'blind' and since and any(isinstance(m['content'], list) for m in messages):
             return self.refuse(400, {'type': 'invalid_request_error', 'message': 'this model takes no images'})
@@ -259,11 +266,14 @@ class Handler(BaseHTTPRequestHandler):
             return answer([('text', 'This will fail'), ('error',)])
         if what == 'big':
             return answer([('text', 'That was dear.')], used=600000)
+        if what == 'count':
+            before = messages[0]['content'].partition(NOW)[0] if EARLIER in messages[0]['content'] else ''
+            return answer([('think', ''), ('text', '%d messages, %s' % (len(messages), 'shortened, has it%s' % ('' if rest in before else ' not') if before else 'whole'))])
         if what == 'seen':
             return answer([('text', '%(all)d redirected, %(key)d with a key' % REDIRECTED)])
         answer([('think', '')] + [('text', word) for word in WORDS])
 
-    def reply(self, kind, parts, stop='end_turn', used=1000, start=None, linger=0):
+    def reply(self, kind, parts, stop='end_turn', used=1000, start=None, first=None, linger=0):
         """Streams parts: ('text', words), ('think', words), ('tool', name, input), ('open', name, input) which never ends, ('fallback', from, to),
         ('wait', seconds), ('drop',), ('error',), ('flood',). Keeps what the next request must have."""
         self.begin()
@@ -275,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         if start is not None:
             with LOCK:
                 before = CHATS.get(kind)
-                CHATS[kind] = {'start': start, 'reply': None, 'signed': False}  # if it hangs up on us, we can't know how much it got
+                CHATS[kind] = {'start': start, 'first': first, 'reply': None, 'signed': False}  # if it hangs up on us, we can't know how much it got
         for part in send(parts, stop, used, number, blocks):
             if part == 'gone':
                 whole = False

@@ -1,4 +1,4 @@
-// The window: the chat, the question before a change, and the settings. It shows UVibeAgent and tells it what the player wants; only a
+// The window: the chat, the question before a change, the chats of before, and the settings. It shows UVibeAgent and tells it what the player wants; only a
 // half-typed message is its own.
 #include "VibeWidget.h"
 #include "FGHUD.h"
@@ -70,7 +70,8 @@ TSharedRef<SMultiLineEditableText> Readable(const FString &Text, const FLinearCo
 FText Privacy()
 {
     return LOCTEXT("Privacy", "What is sent to the AI: what you type, what its tools read from your factory (names on signs too), and a picture of your screen when it "
-                              "uses look. It goes straight from your game to the AI you choose, and that provider may bill you. Nothing goes to the maker of this mod.");
+                              "uses look. It goes straight from your game to the AI you choose, and that provider may bill you. Nothing goes to the maker of this mod. "
+                              "Your last chats are kept on this computer, as plain text; delete them under Chats.");
 }
 } // namespace VibeWindowParts
 
@@ -97,15 +98,17 @@ class SVibeWindow : public SCompoundWidget
             if (auto *Of = Agent())
                 Of->SetYolo(false);
         }, FSlateColor(ButtonRed))];
-        const auto NewChat = SNew(SBox).Visibility_Lambda([this] { return bChat ? EVisibility::Visible : EVisibility::Collapsed; })
+        const auto NewChat = SNew(SBox).Visibility_Lambda([this] { return bChat || bList ? EVisibility::Visible : EVisibility::Collapsed; })
             [Action(LOCTEXT("NewChat", "New chat"), [this] {
                 if (auto *Of = Agent())
                     Of->Reset();
                 bStick = true;
                 Refresh();
-                FocusFirst();
+                ShowPage(true);
             }, FSlateColor(Knob), On)];
-        const auto Turn = SNew(SBox).Visibility_Lambda([this] { return bChat || !NeedsKey() ? EVisibility::Visible : EVisibility::Collapsed; })
+        const auto Chats = SNew(SBox).Visibility_Lambda([this] { return bChat ? EVisibility::Visible : EVisibility::Collapsed; })
+            [Action(LOCTEXT("Chats", "Chats"), [this] { ShowChats(); }, FSlateColor(Knob), On)];
+        const auto Turn = SNew(SBox).Visibility_Lambda([this] { return bChat || bList || !NeedsKey() ? EVisibility::Visible : EVisibility::Collapsed; })
             [Action(TAttribute<FText>::CreateLambda([this] { return bChat ? LOCTEXT("Settings", "Settings") : LOCTEXT("Back", "Back to the chat"); }), [this] { ShowPage(!bChat); }, FSlateColor(Knob), On)];
         const auto Shut = Action(INVTEXT("\u00D7"), [this] {
             if (Window.IsValid())
@@ -115,8 +118,7 @@ class SVibeWindow : public SCompoundWidget
         {
             const auto Top = SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 10, 0)[Mark] + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[Title] +
                              SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Shut];
-            const auto Buttons = SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)[NewChat] + SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0)[Turn] +
-                                 SHorizontalBox::Slot().AutoWidth()[Yolo];
+            const auto Buttons = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(8., 8.)) + SWrapBox::Slot()[NewChat] + SWrapBox::Slot()[Chats] + SWrapBox::Slot()[Turn] + SWrapBox::Slot()[Yolo];
             ChildSlot[Case(SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight().Padding(Side(), 10, Side(), 0)[Top] + SVerticalBox::Slot().AutoHeight().Padding(Side(), 4, Side(), 8)[Spent] +
                            SVerticalBox::Slot().AutoHeight().Padding(Side(), 0, Side(), 10)[Buttons] +
                            SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(2)[Panel(SNullWidget::NullWidget, FSlateColor(Edge))]] + SVerticalBox::Slot().FillHeight(1)[SAssignNew(Page, SBox)])];
@@ -125,7 +127,8 @@ class SVibeWindow : public SCompoundWidget
         {
             const auto Header = SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4, 0, 14, 0)[Mark] + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Title] +
                                 SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(18, 0)[Spent] + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[Yolo] +
-                                SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[NewChat] + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[Turn] +
+                                SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[NewChat] + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[Chats] +
+                                SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 8, 0)[Turn] +
                                 SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Shut];
             // A beige case with a dark screen in it, like the terminal itself.
             ChildSlot[Panel(SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(50).VAlign(VAlign_Center)[Header]] +
@@ -188,8 +191,9 @@ class SVibeWindow : public SCompoundWidget
         if (!Of)
             return;
         const TArray<FVibeEntry> &Entries = Of->GetEntries();
-        if (Entries.Num() < Rows.Num()) // a new chat
+        if (Entries.Num() < Rows.Num() || !ShownChat.Equals(Of->GetChatId())) // another chat
         {
+            ShownChat = Of->GetChatId();
             List->ClearChildren();
             Rows.Reset();
         }
@@ -219,6 +223,9 @@ class SVibeWindow : public SCompoundWidget
             else
                 Fill(Row, Entry);
         }
+
+        if (bList && !Listed.Equals(Stamp()))
+            ShowChats();
 
         const bool bBusy = Of->GetState() != EVibeState::Idle;
         if (bBusy != BusySince.IsSet())
@@ -290,6 +297,8 @@ class SVibeWindow : public SCompoundWidget
         const TSharedPtr<SWidget> To = bChat ? TSharedPtr<SWidget>(Input) : TSharedPtr<SWidget>(KeyBox);
         if (To)
             FSlateApplication::Get().SetKeyboardFocus(To);
+        else if (Window.IsValid())
+            Window->SetKeyboardFocus(); // the list of chats: Esc has to reach the window
     }
 
     /** The model, and what this session has cost. */
@@ -558,11 +567,91 @@ class SVibeWindow : public SCompoundWidget
                SVerticalBox::Slot().AutoHeight().Padding(Side(), 8, Side(), 8)[SNew(SBox).MinDesiredHeight(28)[Bar]] + SVerticalBox::Slot().AutoHeight().Padding(Side(), 0, Side(), 14)[Typing];
     }
 
+    // --- The chats of before ---------------------------------------------------------------------------------------------------
+
+    /** Changes when the list does. */
+    FString Stamp() const
+    {
+        const auto *Of = Agent();
+        return Of && Of->GetChats().Num() ? FString::Printf(TEXT("%d %lld"), Of->GetChats().Num(), Of->GetChats()[0].When.GetTicks()) : FString();
+    }
+
+    void ShowChats()
+    {
+        const auto *Of = Agent();
+        if (!Of)
+            return;
+        using namespace VibeUi;
+        bChat = false;
+        bList = true;
+        Listed = Stamp();
+        const auto Lines = SNew(SVerticalBox);
+        for (const FVibeChat &Each : Of->GetChats())
+        {
+            const bool bThis = Each.Id.Equals(Of->GetChatId());
+            const auto Name = Words(FText::FromString(Each.Title), FSlateColor(bThis ? Amber : Bright), 14, false);
+            Name->SetOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+            const FText About = FText::Format(LOCTEXT("ChatAbout", "{0}  {1}"), bThis ? LOCTEXT("ChatThis", "this chat") : VibeText::Ago(FDateTime::UtcNow() - Each.When), FText::FromString(Each.Place));
+            const auto Place = Words(About, FSlateColor(Muted), 11, false);
+            Place->SetOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+            const auto Row = SNew(SButton)
+                                 .ButtonStyle(&ButtonStyle())
+                                 .ContentPadding(FMargin(14, 8))
+                                 .ButtonColorAndOpacity(Hex(TEXT("15251A")))
+                                 .HAlign(HAlign_Fill)
+                                 .OnClicked_Lambda([this, Id = Each.Id] {
+                                     OpenChat(Id);
+                                     return FReply::Handled();
+                                 })[SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[Name] + SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)[Place]];
+            const auto Delete = Action(TAttribute<FText>::CreateLambda([this, Id = Each.Id] { return Doomed.Equals(Id) ? LOCTEXT("DeleteSure", "Sure?") : LOCTEXT("Delete", "Delete"); }),
+                                       [this, Id = Each.Id] { DeleteChat(Id); }, TAttribute<FSlateColor>::CreateLambda([this, Id = Each.Id] { return FSlateColor(Doomed.Equals(Id) ? ButtonRed : ButtonDark); }));
+            Lines->AddSlot().AutoHeight().Padding(0, 0, 0, 8)[SNew(SHorizontalBox) + SHorizontalBox::Slot().FillWidth(1)[Row] + SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)[SNew(SBox).MinDesiredWidth(92)[Delete]]];
+        }
+        const auto Hint = TAttribute<FText>::CreateLambda([this, bNone = Of->GetChats().IsEmpty()] {
+            return bNone                          ? LOCTEXT("ChatsNone", "No chats yet. Each one is kept here once the AI has answered, on this computer only.")
+                   : State() != EVibeState::Idle ? LOCTEXT("ChatsBusy", "It is still busy. Go back and stop it before you open or delete one.")
+                                                  : LOCTEXT("ChatsHint", "Click one to go on with it. The AI then gets a short version of it with your next message.");
+        });
+        Page->SetContent(SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight().Padding(Side() + 4, 16, Side() + 4, 14)[Words(Hint, TAttribute<FSlateColor>::CreateLambda([this] { return FSlateColor(State() != EVibeState::Idle ? Amber : Green); }))] +
+                         SVerticalBox::Slot().FillHeight(1).Padding(Side() + 4, 0, 10, 12)[SNew(SScrollBox).ScrollBarStyle(&BarStyle()) + SScrollBox::Slot().Padding(0, 0, Side() - 6, 0)[Lines]]);
+        FocusFirst();
+    }
+
+    void OpenChat(const FString &Id)
+    {
+        auto *Of = Agent();
+        const bool bOther = Of && !Id.Equals(Of->GetChatId());
+        if (!Of || (bOther && !Of->OpenChat(Id)))
+            return; // busy: the page says so
+        if (bOther)
+            Say(LOCTEXT("ChatOpened", "Go on where you were: the AI gets a short version of this with your next message."));
+        bStick = true;
+        Refresh();
+        ShowPage(true);
+    }
+
+    /** The first click asks. */
+    void DeleteChat(const FString &Id)
+    {
+        if (!Doomed.Equals(Id))
+        {
+            Doomed = Id;
+            return;
+        }
+        if (auto *Of = Agent(); Of && Of->DeleteChat(Id))
+        {
+            Doomed.Reset();
+            Refresh();
+        }
+    }
+
     // --- Settings ------------------------------------------------------------------------------------------------------------
 
     void ShowPage(bool bToChat)
     {
         bChat = bToChat;
+        bList = false;
+        Doomed.Reset();
         if (bChat)
         {
             KeyBox.Reset(); // and what was typed in it
@@ -872,7 +961,10 @@ class SVibeWindow : public SCompoundWidget
     TSharedPtr<SVerticalBox> List;
     TSharedPtr<SMultiLineEditableTextBox> Input;
     TArray<FRow> Rows; // one for each of the agent's entries
-    bool bChat = true;
+    bool bChat = true, bList = false; // neither: the settings
+    FString ShownChat;                // whose Rows they are
+    FString Listed;                   // the Stamp of the list on screen
+    FString Doomed;                   // the chat whose Delete was clicked once
     bool bStick = true; // to the newest, until the player scrolls up
     bool bTyped = false;
     int32 Frames = 0;

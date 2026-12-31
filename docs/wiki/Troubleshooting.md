@@ -9,6 +9,8 @@
 | That was too much for now | You reached a limit. On OpenRouter's free models: 20 requests a minute, 50 a day |
 | Ollama isn't running on this computer | Start Ollama, then press **Look again** |
 | The chat has grown too long | Press **New chat** |
+| It forgot a detail from earlier in a long chat | Say it again. In a long chat the AI gets only a short version of the older part |
+| It talks about things that aren't there, in an old chat | Ask it to look again. The factory may have changed since, or it was another save |
 | The AI can't be reached | Check your connection, and the address in Settings |
 | It says it did something, but nothing changed | Small models do that. Look for the tool's line in the chat: without one, nothing happened. Try a smarter model |
 | It can't find "this" | Use the phone, and point at the thing |

@@ -26,6 +26,21 @@ class FVibeAnthropic final : public IVibeProvider
         History.Add(TEXT("{\"role\":\"user\",\"content\":[") + FString::Join(Answers, TEXT(",")) + TEXT("]}"));
     }
 
+    virtual void Unthink(TArray<FString> &History) const override
+    {
+        for (FString &Message : History)
+        {
+            if (VibeJson::Text(VibeJson::Field(Message, TEXT("role"))) != TEXT("assistant"))
+                continue;
+            TArray<FString> Kept;
+            VibeJson::Each(VibeJson::Field(Message, TEXT("content")), [&Kept](FStringView, FStringView Block) {
+                if (!VibeJson::Text(VibeJson::Field(Block, TEXT("type"))).Contains(TEXT("thinking")))
+                    Kept.Add(FString(Block));
+            });
+            Message = VibeJson::With(Message, TEXT("content"), TEXT("[") + FString::Join(Kept, TEXT(",")) + TEXT("]"));
+        }
+    }
+
     virtual FVibeRequest Request(const TArray<FString> &History, const FString &System, const TArray<FVibeTool> &Tools) const override
     {
         // Haiku has no fallback on the server.
@@ -43,7 +58,9 @@ class FVibeAnthropic final : public IVibeProvider
             Listed.Add(TEXT("{\"name\":") + VibeJson::Quote(Tool.Name) + TEXT(",\"description\":") + VibeJson::Quote(Tool.Description) + TEXT(",\"eager_input_streaming\":true,\"input_schema\":") +
                        Tool.InputSchema + TEXT("}"));
         Out.Body = TEXT("{\"model\":") + VibeJson::Quote(AskedModel) + TEXT(",\"max_tokens\":32000,\"stream\":true,\"output_config\":{\"effort\":\"medium\"},\"cache_control\":{\"type\":\"ephemeral\"}") +
-                   (bFallback ? TEXT(",\"fallbacks\":\"default\"") : TEXT("")) + TEXT(",\"system\":") + VibeJson::Quote(System) + TEXT(",\"tools\":[") + FString::Join(Listed, TEXT(",")) +
+                   (bFallback ? TEXT(",\"fallbacks\":\"default\"") : TEXT("")) + TEXT(",\"system\":[{\"type\":\"text\",\"text\":") + VibeJson::Quote(System) +
+                   // Kept for an hour: the same in every chat, and players go off to build between two questions. The rest of the chat for 5 minutes, by the setting above.
+                   TEXT(",\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"}}],\"tools\":[") + FString::Join(Listed, TEXT(",")) +
                    TEXT("],\"messages\":[") + FString::Join(History, TEXT(",")) + TEXT("]}");
         return Out;
     }
@@ -151,8 +168,8 @@ class FVibeAnthropic final : public IVibeProvider
         else if (Model.StartsWith(TEXT("claude-sonnet-5")))
             Price = {2., 10., .1};
         else if (Model.StartsWith(TEXT("claude-haiku-5-5")))
-            Price = Usage.In + Usage.CacheRead + Usage.CacheWrite > 100000 ? FPrice{.5, 2.5, .5} : FPrice{.1, .5, .1};
-        return (Usage.In * Price.In + Usage.CacheRead * Price.CacheRead + Usage.CacheWrite * Price.In * 1.25 + Usage.Out * Price.Out) / 1e6;
+            Price = Usage.In + Usage.CacheRead + Usage.CacheWrite > 100000 ? FPrice{.5, 2.5, .05} : FPrice{.1, .5, .01};
+        return (Usage.In * Price.In + Usage.CacheRead * Price.CacheRead + Usage.CacheWrite * Price.In * 1.25 + Usage.CacheWriteLong * Price.In * .75 + Usage.Out * Price.Out) / 1e6;
     }
 
   private:
@@ -272,6 +289,7 @@ class FVibeAnthropic final : public IVibeProvider
             To.In = Number(Field(From, TEXT("input_tokens")), To.In);
             To.CacheRead = Number(Field(From, TEXT("cache_read_input_tokens")), To.CacheRead);
             To.CacheWrite = Number(Field(From, TEXT("cache_creation_input_tokens")), To.CacheWrite);
+            To.CacheWriteLong = Number(Field(Field(From, TEXT("cache_creation")), TEXT("ephemeral_1h_input_tokens")), To.CacheWriteLong);
             To.Out = Number(Field(From, TEXT("output_tokens")), To.Out);
         };
         Read(Usage, Reply.Usage);
@@ -283,6 +301,7 @@ class FVibeAnthropic final : public IVibeProvider
             Sum.In += One.In;
             Sum.CacheRead += One.CacheRead;
             Sum.CacheWrite += One.CacheWrite;
+            Sum.CacheWriteLong += One.CacheWriteLong;
             Sum.Out += One.Out;
         });
         if (Sum.Total() > Reply.Usage.Total())
