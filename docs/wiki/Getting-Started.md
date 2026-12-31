@@ -34,5 +34,6 @@ Playing on a server? See [Multiplayer and dedicated servers](Multiplayer-and-Ded
 | Enter | send |
 | Shift+Enter | new line |
 | Page Up, Page Down | scroll |
+| Tab, Shift+Tab | the next or previous button or field. Enter or Space presses the button with the white outline |
 | Esc | close the window. It carries on working, and a question waits for you |
 | F1, F2, F3, F4 | yes, no, always, YOLO mode, when it asks |
