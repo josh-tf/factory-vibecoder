@@ -3,8 +3,8 @@
 The building, its cost and its unlock are C++ (VibeTerminal.cpp), which loads these by name, so there is no Blueprint content: it is
 available from the start and needs no research. The files, sizes and collision boxes come from scripts/make-models.py.
 """
-from pathlib import Path
 import json
+from pathlib import Path
 
 import unreal
 
