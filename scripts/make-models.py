@@ -216,7 +216,7 @@ def cabinet():
             screw(x, back + 1.6, z, (0, 1, 0))
 
 
-def key(x, y, w, d, rise, print_name=None, cell="cream", shrink=1.2, lip=.6):
+def key(x, y, w, d, rise, print_name=None, cell="cream", shrink=1.2):
     """A thick keycap standing at z 0."""
     base, top = rounded(w, d, .5, x, y, 1), rounded(w - shrink, d - shrink, .6, x, y, 1)
     obj = loft([(base, 0), (base, rise * .3), (top, rise)], cell, 2)
@@ -361,7 +361,8 @@ def clutter():
     bm, uv0 = bmesh.new(), OURS["mug"]
     n, spread, low, high = 8, math.radians(100), top + 2, top + 9.9
     rows = [[bm.verts.new((x + (r + .12) * math.sin(a), y - (r + .12) * math.cos(a), z)) for a in ((i / n - .5) * spread - .25 for i in range(n + 1))] for z in (low, high)]
-    faces = [bm.faces.new((rows[0][i], rows[0][i + 1], rows[1][i + 1], rows[1][i])) for i in range(n)]
+    for i in range(n):
+        bm.faces.new((rows[0][i], rows[0][i + 1], rows[1][i + 1], rows[1][i]))
     obj = add(bm, "cream", True)
     uv = obj.data.uv_layers[0].data
     for face in obj.data.polygons:

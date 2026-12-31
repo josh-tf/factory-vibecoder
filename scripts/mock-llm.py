@@ -28,7 +28,11 @@ Anything else is hello.
 
 It is as strict as the real one: a request that has a wrong header or field, that changes what was said before, or that leaves a tool call without
 a result, gets a 400 saying so."""
-import json, os, sys, threading, time
+import json
+import os
+import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SIGNATURE = r'Eq\/8B+signed\u00e9\u003d=='  # escaped in a way that no JSON writer would choose, to see that it comes back as it went

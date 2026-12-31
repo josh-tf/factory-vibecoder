@@ -5,7 +5,11 @@ request.json is a request the game sent, saved by running the self-test with MOC
 Meant for AIs on this computer. For one that needs a key, put it in the environment as AI_KEY; that can cost money.
 Prints each question, the tools it used, its answer and the time, and whether it used the tool that the question calls for (and, for the blueprint, a plan that
 holds up). Read the answers too: a right tool is no right answer."""
-import json, os, sys, time, urllib.request
+import json
+import os
+import sys
+import time
+import urllib.request
 
 MACHINES = '''3 machines fit; the nearest 3:
 Constructor m12: Iron Plate, idle (missing Iron Ingot), clock 100% (shards allow 100%), productivity 8%; uses Iron Ingot at 30/min (holds 0); makes Iron Plate at 20/min (0 waiting); draws 0.1 MW; at x 10.0, y 4.0, z 6.0, 8 m away
