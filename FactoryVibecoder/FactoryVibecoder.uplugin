@@ -1,8 +1,8 @@
 {
   "FileVersion": 3,
   "Version": 0,
-  "VersionName": "0.1.0",
-  "SemVersion": "0.1.0",
+  "VersionName": "0.1.1",
+  "SemVersion": "0.1.1",
   "FriendlyName": "Factory Vibecoder",
   "Description": "A retro terminal you talk to an AI through. It can look at your factory, change it and build in it, and asks first. Bring your own API key. Unofficial.",
   "CreatedBy": "josh-tf",
